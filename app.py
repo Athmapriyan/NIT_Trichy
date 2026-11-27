@@ -31,7 +31,6 @@ if DATABASE_URL.startswith("postgres://"):
 IS_VERCEL = os.environ.get("VERCEL") == "1"
 app = Flask(__name__)
 SECRET_KEY = os.environ.get("FLASK_SECRET_KEY", "")
-BOOTSTRAP_TOKEN = os.environ.get("BOOTSTRAP_TOKEN", "")
 if IS_VERCEL and (len(SECRET_KEY) < 32 or not DATABASE_URL):
     raise RuntimeError("Vercel deployment requires FLASK_SECRET_KEY (32+ chars) and DATABASE_URL.")
 if DATABASE_URL and psycopg is None:
@@ -107,7 +106,6 @@ def init_db():
             "CREATE TABLE IF NOT EXISTS stock_ledger(id INTEGER PRIMARY KEY, item_id INTEGER REFERENCES items(id), product_id INTEGER REFERENCES products(id), qty TEXT NOT NULL, source_type TEXT NOT NULL, source_id TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
             "CREATE TABLE IF NOT EXISTS production_runs(id INTEGER PRIMARY KEY, product_id INTEGER NOT NULL REFERENCES products(id), batch_count INTEGER NOT NULL, actual_output INTEGER NOT NULL, damaged_units INTEGER NOT NULL, cartons_used INTEGER NOT NULL, labour_paise INTEGER NOT NULL, utilities_paise INTEGER NOT NULL, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)",
             "CREATE TABLE IF NOT EXISTS customers(id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, state TEXT NOT NULL, gstin TEXT NOT NULL DEFAULT '')",
-            "CREATE TABLE IF NOT EXISTS app_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL)",
             "CREATE INDEX IF NOT EXISTS ledger_item_idx ON stock_ledger(item_id)",
             "CREATE INDEX IF NOT EXISTS ledger_product_idx ON stock_ledger(product_id)",
         ]
@@ -130,20 +128,6 @@ def insert_id(con, statement, parameters):
 
 def database_integrity_error():
     return psycopg.IntegrityError if DATABASE_URL else sqlite3.IntegrityError
-
-
-def get_setting(con, key, default=""):
-    """Read a persisted application setting, returning default if unset."""
-    row = con.execute("SELECT value FROM app_settings WHERE key=?", (key,)).fetchone()
-    return row["value"] if row else default
-
-
-def set_setting(con, key, value):
-    """Insert or update a persisted application setting."""
-    con.execute(
-        "INSERT INTO app_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-        (key, value),
-    )
 
 
 @app.before_request
@@ -296,15 +280,12 @@ def ledger_balance(con, field, identifier):
 @app.route("/setup", methods=["GET", "POST"])
 def setup():
     with db() as con:
-        if get_setting(con, "setup_enabled", "1") != "1":
+        if con.execute("SELECT 1 FROM users LIMIT 1").fetchone():
             return redirect(url_for("login"))
         if request.method == "POST":
             username, password = request.form.get("username", "").strip().lower(), request.form.get("password", "")
-            supplied_token = request.form.get("bootstrap_token", "")
             if IS_VERCEL and rate_limited(con, f"setup-ip:{client_ip_key()}", 5, 3600):
                 flash("Too many setup attempts. Please wait before trying again.", "error")
-            elif IS_VERCEL and (len(BOOTSTRAP_TOKEN) < 32 or not supplied_token or not hmac.compare_digest(supplied_token, BOOTSTRAP_TOKEN)):
-                flash("The owner setup key is incorrect.", "error")
             elif not valid_credentials(username, password):
                 flash("Use a 3–64 character username (letters, digits, dot, dash or underscore) and a 12–128 character password.", "error")
             else:
@@ -314,7 +295,7 @@ def setup():
                     return redirect(url_for("login"))
                 except database_integrity_error():
                     flash("An account already uses that username.", "error")
-    return render_template("auth.html", mode="setup", require_bootstrap_token=IS_VERCEL, bootstrap_configured=len(BOOTSTRAP_TOKEN) >= 32)
+    return render_template("auth.html", mode="setup")
 
 
 @app.route("/login", methods=["GET", "POST"])
@@ -418,20 +399,8 @@ def dashboard():
         product_options = [dict(row) for row in con.execute("SELECT * FROM products ORDER BY name")]
         users = con.execute("SELECT username,role FROM users ORDER BY username").fetchall() if session["role"] == "admin" else []
         signup_requests = con.execute("SELECT id,username,requested_at FROM signup_requests WHERE status='pending' ORDER BY requested_at").fetchall() if session["role"] == "admin" else []
-        setup_enabled = get_setting(con, "setup_enabled", "1") == "1" if session["role"] == "admin" else False
     return render_template("index.html", materials=materials, finished=products, runs=runs, items=items, products=product_options,
-                           bom_items=items, bom_products=product_options, role=session["role"], username=session["username"], users=users, signup_requests=signup_requests, setup_enabled=setup_enabled)
-
-
-@app.post("/settings/setup-key")
-@roles_required("admin")
-def toggle_setup_key():
-    """Allow an admin to enable or disable the /setup owner key route."""
-    enabled = "1" if request.form.get("enabled") == "1" else "0"
-    with db() as con:
-        set_setting(con, "setup_enabled", enabled)
-    flash("Owner setup key is now active." if enabled == "1" else "Owner setup key has been turned off.", "success")
-    return redirect(url_for("dashboard"))
+                           bom_items=items, bom_products=product_options, role=session["role"], username=session["username"], users=users, signup_requests=signup_requests)
 
 
 @app.post("/item")
