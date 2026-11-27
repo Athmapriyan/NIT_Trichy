@@ -2,6 +2,8 @@
 
 Flask app for the internship prototype. Local runs use an empty SQLite database. Vercel runs use a hosted PostgreSQL database because Vercel Functions do not keep writes to local files as durable shared storage. The app and database connection are selected with `DATABASE_URL`.
 
+> **Status:** Live deployment on Vercel is **not fully ready yet**. Run locally for testing, or complete the Vercel + PostgreSQL setup and end-to-end checks below before sharing a live URL.
+
 ## Run locally
 
 ```bash
@@ -22,7 +24,7 @@ Open <http://127.0.0.1:5000>. On first use, visit `/setup` and create your owner
 - Signed session cookies are HttpOnly and SameSite=Lax, Secure on Vercel, and expire after 30 minutes without sliding renewal.
 - Role checks run on the server for every protected action.
 - Content Security Policy, frame denial, no-sniff, referrer and permissions headers, HSTS on HTTPS, and no-store caching for app responses.
-- Vercel requires an explicit strong `FLASK_SECRET_KEY`, a remote database URL, and a one-time owner bootstrap token before deployment setup.
+- Vercel requires an explicit strong `FLASK_SECRET_KEY` (32+ characters) and a remote `DATABASE_URL` before deployment setup.
 - Input values use parameterized SQL, bounds checks, and a 16 KB request limit.
 
 The signup flow does not include email verification or password recovery. Multi-factor authentication, account suspension, and a professional penetration test are also not implemented. Treat this as an internship prototype, not a production accounting system, and do not enter real customer or financial data yet.
@@ -33,12 +35,11 @@ Vercel detects Flask apps from the top-level `app` object in `app.py` and `requi
 
 1. Push this project to a GitHub, GitLab, or Bitbucket repository, then import it at <https://vercel.com/new>.
 2. In the Vercel Marketplace, connect a PostgreSQL provider such as Neon. Copy its pooled connection string into the Vercel project environment variable `DATABASE_URL` for Production and Preview.
-3. Add `FLASK_SECRET_KEY` and `BOOTSTRAP_TOKEN`, each generated as a different random secret of at least 32 characters. For example, run `python -c "import secrets; print(secrets.token_urlsafe(48))"` twice locally. Keep the values in Vercel's private environment settings, never in Git or chat.
-4. Deploy. Open `/setup`; enter the `BOOTSTRAP_TOKEN` and create your own admin account.
-5. After the admin account is created, remove `BOOTSTRAP_TOKEN` from Vercel settings and redeploy. The setup route then remains closed because an admin already exists.
-6. Verify signup approval, role restrictions, CSRF handling, and database persistence on the deployed URL before sharing it.
+3. Add `FLASK_SECRET_KEY` generated as a random secret of at least 32 characters (for example, `python -c "import secrets; print(secrets.token_urlsafe(48))"`). Keep the value in Vercel's private environment settings, never in Git or chat.
+4. Deploy. Open `/setup` and create your own admin account. The setup route closes automatically once the first account exists.
+5. Verify signup approval, role restrictions, CSRF handling, and database persistence on the deployed URL before sharing it.
 
-Vercel deployment requires your Vercel account and a PostgreSQL connection. I prepared the project for deployment but did not publish it or connect an account from this workspace.
+Live deployment is not yet production-ready: it requires your Vercel account, a connected PostgreSQL database, and post-deploy verification.
 
 ## Features and remaining work
 
